@@ -9,6 +9,7 @@ import { DeadlineForm } from "@/components/deadline-form";
 import { DraftPdfForm } from "@/components/draft-pdf-form";
 import { DraftVideoForm } from "@/components/draft-video-form";
 import { DraftForm } from "@/components/draft-form";
+import { FeedbackThread } from "@/components/feedback-thread";
 import { PublishAssignmentForm } from "@/components/publish-assignment-form";
 import { ResponseForm } from "@/components/response-form";
 import { ResponseDocumentLink, ResponseView } from "@/components/response-view";
@@ -181,6 +182,11 @@ async function Assignment({ params }: { params: Promise<{ id: string }> }) {
                         </Link>
                       </div>
                     ) : null}
+                    <FeedbackThread
+                      items={student.feedback}
+                      viewer="teacher"
+                      studentId={student.id}
+                    />
                   </li>
                 ))}
               </ul>
@@ -196,22 +202,10 @@ async function Assignment({ params }: { params: Promise<{ id: string }> }) {
               />
             </div>
           </section>
-          {assignment.feedback.length > 0 ? (
-            <section className="grid gap-3">
-              <h2 className="text-xl font-semibold">Palautteet</h2>
-              <ul className="grid gap-2">
-                {assignment.feedback.map((item) => (
-                  <li key={item.id}>
-                    <Link href={`/tehtavat/${item.id}`} className="text-pine underline">
-                      {item.title}
-                    </Link>
-                    <span className="text-sm text-muted">
-                      {" "}
-                      · {assignmentStateLabel(item)}
-                    </span>
-                  </li>
-                ))}
-              </ul>
+          {assignment.feedbackDrafts.length > 0 ? (
+            <section className="rounded-lg border border-line bg-card p-6">
+              <h2 className="text-xl font-semibold">Palautteen luonnokset</h2>
+              <FeedbackThread items={assignment.feedbackDrafts} viewer="teacher" heading={null} />
             </section>
           ) : null}
         </article>
@@ -322,21 +316,8 @@ async function Assignment({ params }: { params: Promise<{ id: string }> }) {
               initialDocument={assignment.response.document}
             />
           ) : null}
+          <FeedbackThread items={assignment.feedback} viewer="student" />
         </section>
-        {assignment.feedback.length > 0 ? (
-          <section className="grid gap-2">
-            <h2 className="text-xl font-semibold">Palautteet</h2>
-            <ul className="grid gap-2">
-              {assignment.feedback.map((item) => (
-                <li key={item.id}>
-                  <Link href={`/tehtavat/${item.id}`} className="text-pine underline">
-                    {item.title}
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </section>
-        ) : null}
       </article>
     </div>
   );

@@ -1,5 +1,9 @@
 # Muutosloki
 
+## 7.12.2026
+
+Tehtävään annettu palaute näkyy saman tehtävän kortissa ja sivulla. Listoissa palaute ei ole enää oma korttinsa, jos alkuperäinen tehtävä on samassa listassa. Kortin avaaminen vie alkuperäiseen tehtävään, jossa palautteen ohje, materiaalit ja vastaus näkyvät. Oppilas vastaa palautteeseen samalla sivulla. Jos tehtävä on palautettu mutta palaute on kesken, kortti pysyy Kesken-listassa. Opettajan tehtäväsivulla palaute on kyseisen oppilaan rivin alla. Luonnos näkyy samalla sivulla, ja sitä muokataan yhä palautteen omalla sivulla. Jatkopalaute näkyy ketjuna. Tietokantaa ei muuteta.
+
 ## 27.11.2026
 
 Videon ja äänitteen enimmäiskesto on 10 minuuttia. Kuvauksen aikana näkyvät kulunut aika ja raja. Kokoraja on 10 Gt. Muu liite pysyy 25 megatavussa. `assignment_media.byte_size` on bigint, koska 10 Gt ei mahdu integer-kenttään. Yli 5 Gt:n lähetys tuotannossa käyttää jatkuvaa latausta. Se vaatii bucketin CORS-päivityksen komennolla `./scripts/deploy-infra.sh bucket`.

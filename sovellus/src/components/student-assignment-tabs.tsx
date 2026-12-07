@@ -1,10 +1,11 @@
 import { AssignmentCards } from "@/components/assignment-cards";
 import { AssignmentStateTabs } from "@/components/assignment-state-tabs";
-import { teacherWorkLabel, withFeedback } from "@/lib/assignment-labels";
+import { teacherWorkLabel } from "@/lib/assignment-labels";
 import { formatDeadline } from "@/lib/deadline";
+import { nestTaskCards, type NestedTaskCard } from "@/lib/task-cards";
 import type { TeacherWorkItem } from "@/lib/types";
 
-function bySoonestDeadline(a: TeacherWorkItem, b: TeacherWorkItem): number {
+function bySoonestDeadline(a: NestedTaskCard, b: NestedTaskCard): number {
   if (a.deadline && b.deadline) {
     const diff = a.deadline.getTime() - b.deadline.getTime();
     if (diff !== 0) {
@@ -18,7 +19,7 @@ function bySoonestDeadline(a: TeacherWorkItem, b: TeacherWorkItem): number {
   return a.createdAt.getTime() - b.createdAt.getTime();
 }
 
-function byLatestReturn(a: TeacherWorkItem, b: TeacherWorkItem): number {
+function byLatestReturn(a: NestedTaskCard, b: NestedTaskCard): number {
   const diff = (b.returnedAt?.getTime() ?? 0) - (a.returnedAt?.getTime() ?? 0);
   if (diff !== 0) {
     return diff;
@@ -26,15 +27,34 @@ function byLatestReturn(a: TeacherWorkItem, b: TeacherWorkItem): number {
   return b.createdAt.getTime() - a.createdAt.getTime();
 }
 
-function taskMeta(item: TeacherWorkItem): string {
-  const parts = [teacherWorkLabel(item)];
-  if (item.deadline) {
-    parts.push(`Määräaika ${formatDeadline(item.deadline)}`);
-  }
-  if (item.returnedAt) {
-    parts.push(`Palautettu ${formatDeadline(item.returnedAt)}`);
-  }
-  return withFeedback(item.parentTitle, parts.join(" · "));
+function taskCards(studentId: string, items: TeacherWorkItem[]): NestedTaskCard[] {
+  return nestTaskCards(
+    items.map((item) => ({
+      key: item.assignmentId,
+      parentKey: item.parentAssignmentId,
+      title: item.title,
+      parentTitle: item.parentTitle,
+      createdAt: item.createdAt,
+      deadline: item.deadline,
+      returnedAt: item.returnedAt,
+      source: item,
+    })),
+    (item) => {
+      const parts = [teacherWorkLabel(item.source)];
+      if (item.deadline) {
+        parts.push(`Määräaika ${formatDeadline(item.deadline)}`);
+      }
+      if (item.returnedAt) {
+        parts.push(`Palautettu ${formatDeadline(item.returnedAt)}`);
+      }
+      return {
+        meta: parts.join(" · "),
+        href: `/oppilaat/${studentId}/tehtavat/${item.source.assignmentId}`,
+        late: item.source.late && !item.source.returnedAt,
+        open: !item.source.returnedAt,
+      };
+    },
+  );
 }
 
 export function StudentAssignmentTabs({
@@ -46,8 +66,9 @@ export function StudentAssignmentTabs({
   studentName: string;
   items: TeacherWorkItem[];
 }) {
-  const open = items.filter((item) => !item.returnedAt).sort(bySoonestDeadline);
-  const returned = items.filter((item) => item.returnedAt).sort(byLatestReturn);
+  const cards = taskCards(studentId, items);
+  const open = cards.filter((item) => item.open).sort(bySoonestDeadline);
+  const returned = cards.filter((item) => !item.open).sort(byLatestReturn);
 
   return (
     <AssignmentStateTabs
@@ -59,31 +80,14 @@ export function StudentAssignmentTabs({
           id: "kesken",
           label: "Kesken",
           panel: (
-            <AssignmentCards
-              empty="Ei kesken olevia tehtäviä."
-              items={open.map((item) => ({
-                id: item.assignmentId,
-                href: `/oppilaat/${studentId}/tehtavat/${item.assignmentId}`,
-                title: item.title,
-                meta: taskMeta(item),
-                late: item.late,
-              }))}
-            />
+            <AssignmentCards empty="Ei kesken olevia tehtäviä." items={open} />
           ),
         },
         {
           id: "palautetut",
           label: "Palautetut",
           panel: (
-            <AssignmentCards
-              empty="Ei palautettuja tehtäviä."
-              items={returned.map((item) => ({
-                id: item.assignmentId,
-                href: `/oppilaat/${studentId}/tehtavat/${item.assignmentId}`,
-                title: item.title,
-                meta: taskMeta(item),
-              }))}
-            />
+            <AssignmentCards empty="Ei palautettuja tehtäviä." items={returned} />
           ),
         },
       ]}

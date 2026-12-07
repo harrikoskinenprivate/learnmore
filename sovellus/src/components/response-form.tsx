@@ -158,11 +158,11 @@ function TextResponse({
   return (
     <form action={returnAction} className="grid gap-4">
       <input type="hidden" name="assignmentId" value={assignmentId} />
-      <label htmlFor="response-body" className="font-medium">
+      <label htmlFor={`response-body-${assignmentId}`} className="font-medium">
         Vastaus
       </label>
       <textarea
-        id="response-body"
+        id={`response-body-${assignmentId}`}
         name="body"
         rows={8}
         maxLength={8000}

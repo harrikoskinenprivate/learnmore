@@ -4,7 +4,14 @@ export function AssignmentCards({
   items,
   empty,
 }: {
-  items: { id: string; title: string; meta: string; href?: string; late?: boolean }[];
+  items: {
+    id: string;
+    title: string;
+    meta: string;
+    href?: string;
+    late?: boolean;
+    feedback?: { id: string; title: string; meta: string; late?: boolean; depth: number }[];
+  }[];
   empty: string;
 }) {
   if (items.length === 0) {
@@ -40,6 +47,27 @@ export function AssignmentCards({
               Avaa
             </Link>
           </div>
+          {item.feedback && item.feedback.length > 0 ? (
+            <ul className="mt-3 grid gap-2 border-t border-line pt-3">
+              {item.feedback.map((feedback) => (
+                <li
+                  key={feedback.id}
+                  className={feedback.depth > 1 ? "pl-8" : feedback.depth === 1 ? "pl-4" : undefined}
+                >
+                  <p className={feedback.late ? "font-medium text-danger" : "font-medium"}>
+                    {feedback.depth > 0 ? "Jatkopalaute" : "Palaute"}: {feedback.title}
+                  </p>
+                  <p
+                    className={
+                      feedback.late ? "text-sm font-medium text-danger" : "text-sm text-muted"
+                    }
+                  >
+                    {feedback.meta}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          ) : null}
         </li>
       ))}
     </ul>

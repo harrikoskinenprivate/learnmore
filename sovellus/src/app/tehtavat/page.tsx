@@ -5,7 +5,7 @@ import { AppHeader } from "@/components/app-header";
 import { ArchivedAssignmentList } from "@/components/archived-assignment-list";
 import { AssignmentCards } from "@/components/assignment-cards";
 import { AssignmentStateTabs } from "@/components/assignment-state-tabs";
-import { studentTaskLabel, teacherWorkLabel, withFeedback } from "@/lib/assignment-labels";
+import { studentTaskLabel, teacherWorkLabel } from "@/lib/assignment-labels";
 import {
   listArchivedAssignments,
   listStudentAssignments,
@@ -14,7 +14,8 @@ import {
 } from "@/lib/assignments";
 import { requireUser } from "@/lib/auth";
 import { formatDeadline } from "@/lib/deadline";
-import type { StudentAssignmentListItem, TeacherWorkItem } from "@/lib/types";
+import { nestTaskCards, type NestedTaskCard } from "@/lib/task-cards";
+import type { StudentAssignmentListItem, TeacherDraftListItem, TeacherWorkItem } from "@/lib/types";
 
 export const metadata = {
   title: "Tehtävät",
@@ -30,28 +31,70 @@ export default function AssignmentsPage() {
   );
 }
 
-function studentMeta(item: StudentAssignmentListItem): string {
-  const deadline = item.deadline ? ` · Määräaika ${formatDeadline(item.deadline)}` : "";
-  return withFeedback(item.parentTitle, `${studentTaskLabel(item)}${deadline}`);
+function studentCards(items: StudentAssignmentListItem[]): NestedTaskCard[] {
+  return nestTaskCards(
+    items.map((item) => ({
+      key: item.id,
+      parentKey: item.parentAssignmentId,
+      title: item.title,
+      parentTitle: item.parentTitle,
+      createdAt: item.createdAt,
+      deadline: item.deadline,
+      returnedAt: item.returnedAt,
+      source: item,
+    })),
+    (item) => ({
+      meta: `${studentTaskLabel(item.source)}${item.deadline ? ` · Määräaika ${formatDeadline(item.deadline)}` : ""}`,
+      href: `/tehtavat/${item.source.id}`,
+      late: false,
+      open: !item.source.returnedAt,
+    }),
+  );
 }
 
-function workMeta(item: TeacherWorkItem): string {
-  const deadline = item.deadline ? ` · Määräaika ${formatDeadline(item.deadline)}` : "";
-  return withFeedback(item.parentTitle, `${item.studentName} · ${teacherWorkLabel(item)}${deadline}`);
+function workCards(items: TeacherWorkItem[], includeStudent = true): NestedTaskCard[] {
+  return nestTaskCards(
+    items.map((item) => ({
+      key: `${item.studentId}:${item.assignmentId}`,
+      parentKey: item.parentAssignmentId ? `${item.studentId}:${item.parentAssignmentId}` : null,
+      title: item.title,
+      parentTitle: item.parentTitle,
+      createdAt: item.createdAt,
+      deadline: item.deadline,
+      returnedAt: item.returnedAt,
+      source: item,
+    })),
+    (item) => {
+      const deadline = item.deadline ? ` · Määräaika ${formatDeadline(item.deadline)}` : "";
+      const who = includeStudent ? `${item.source.studentName} · ` : "";
+      return {
+        meta: `${who}${teacherWorkLabel(item.source)}${deadline}`,
+        href: `/tehtavat/${item.source.assignmentId}`,
+        late: false,
+        open: !item.source.reviewedAt,
+      };
+    },
+  );
 }
 
-function workCards(items: TeacherWorkItem[], includeStudent = true) {
-  return items.map((item) => ({
-    id: `${item.assignmentId}:${item.studentId}`,
-    href: `/tehtavat/${item.assignmentId}`,
-    title: item.title,
-    meta: includeStudent
-      ? workMeta(item)
-      : withFeedback(
-          item.parentTitle,
-          `${teacherWorkLabel(item)}${item.deadline ? ` · Määräaika ${formatDeadline(item.deadline)}` : ""}`,
-        ),
-  }));
+function draftCards(items: TeacherDraftListItem[]): NestedTaskCard[] {
+  return nestTaskCards(
+    items.map((item) => ({
+      key: item.id,
+      parentKey: item.parentAssignmentId,
+      title: item.title,
+      parentTitle: item.parentTitle,
+      createdAt: item.createdAt,
+      deadline: item.deadline,
+      returnedAt: null,
+    })),
+    (item) => ({
+      meta: item.deadline ? `Määräaika ${formatDeadline(item.deadline)}` : "Ei määräaikaa",
+      href: `/tehtavat/${item.key}`,
+      late: false,
+      open: true,
+    }),
+  );
 }
 
 async function Assignments() {
@@ -62,8 +105,9 @@ async function Assignments() {
       listStudentAssignments(),
       listArchivedAssignments(),
     ]);
-    const open = items.filter((item) => !item.returnedAt);
-    const done = items.filter((item) => item.returnedAt);
+    const cards = studentCards(items);
+    const open = cards.filter((item) => item.open);
+    const done = cards.filter((item) => !item.open);
     return (
       <div className="grid gap-8">
         <AppHeader user={user} />
@@ -78,25 +122,11 @@ async function Assignments() {
                 <>
                   <section className="grid gap-4">
                     <h2 className="text-xl font-semibold">Kesken</h2>
-                    <AssignmentCards
-                      empty="Ei kesken olevia tehtäviä."
-                      items={open.map((item) => ({
-                        id: item.id,
-                        title: item.title,
-                        meta: studentMeta(item),
-                      }))}
-                    />
+                    <AssignmentCards empty="Ei kesken olevia tehtäviä." items={open} />
                   </section>
                   <section className="grid gap-4">
                     <h2 className="text-xl font-semibold">Tehdyt</h2>
-                    <AssignmentCards
-                      empty="Ei palautettuja tehtäviä."
-                      items={done.map((item) => ({
-                        id: item.id,
-                        title: item.title,
-                        meta: studentMeta(item),
-                      }))}
-                    />
+                    <AssignmentCards empty="Ei palautettuja tehtäviä." items={done} />
                   </section>
                 </>
               ),
@@ -119,8 +149,9 @@ async function Assignments() {
     listTeacherWork(),
     listArchivedAssignments(),
   ]);
-  const open = work.filter((item) => !item.reviewedAt);
-  const done = work.filter((item) => item.reviewedAt);
+  const workView = workCards(work);
+  const open = workView.filter((item) => item.open);
+  const done = workView.filter((item) => !item.open);
   const byStudent = new Map<string, { id: string; name: string; items: TeacherWorkItem[] }>();
   for (const item of work) {
     const group = byStudent.get(item.studentId) ?? {
@@ -153,17 +184,7 @@ async function Assignments() {
             id: "luonnokset",
             label: "Luonnokset",
             panel: (
-              <AssignmentCards
-                empty="Ei luonnoksia."
-                items={drafts.map((item) => ({
-                  id: item.id,
-                  title: item.title,
-                  meta: withFeedback(
-                    item.parentTitle,
-                    item.deadline ? `Määräaika ${formatDeadline(item.deadline)}` : "Ei määräaikaa",
-                  ),
-                }))}
-              />
+              <AssignmentCards empty="Ei luonnoksia." items={draftCards(drafts)} />
             ),
           },
           {
@@ -173,11 +194,11 @@ async function Assignments() {
               <>
                 <section className="grid gap-4">
                   <h2 className="text-xl font-semibold">Kesken</h2>
-                  <AssignmentCards empty="Ei kesken olevia tehtäviä." items={workCards(open)} />
+                  <AssignmentCards empty="Ei kesken olevia tehtäviä." items={open} />
                 </section>
                 <section className="grid gap-4">
                   <h2 className="text-xl font-semibold">Tehdyt</h2>
-                  <AssignmentCards empty="Ei tarkistettuja tehtäviä." items={workCards(done)} />
+                  <AssignmentCards empty="Ei tarkistettuja tehtäviä." items={done} />
                 </section>
                 <section className="grid gap-4">
                   <h2 className="text-xl font-semibold">Oppilaittain</h2>

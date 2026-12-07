@@ -66,12 +66,26 @@ export type StoredResponse = {
   files: ResponseDocument[];
 };
 
-export type LinkedAssignment = {
+export type FeedbackBlock = {
   id: string;
   title: string;
+  instructions: string;
   status: AssignmentStatus;
   archivedAt: Date | null;
+  deadline: Date | null;
   createdAt: Date;
+  links: AssignmentLinkItem[];
+  media: AssignmentMediaItem[];
+  responseKind: ResponseKind | null;
+  attachmentKind: MediaKind | null;
+  freeFiles: boolean;
+  taskPdf: ResponseDocument | null;
+  questions: { id: string; prompt: string; answer: string }[];
+  returnedAt: Date | null;
+  reviewedAt: Date | null;
+  late: boolean;
+  response: StoredResponse | null;
+  children: FeedbackBlock[];
 };
 
 export type TeacherDraftListItem = {
@@ -79,6 +93,7 @@ export type TeacherDraftListItem = {
   title: string;
   createdAt: Date;
   deadline: Date | null;
+  parentAssignmentId: string | null;
   parentTitle: string | null;
 };
 
@@ -92,6 +107,7 @@ export type TeacherWorkItem = {
   returnedAt: Date | null;
   reviewedAt: Date | null;
   late: boolean;
+  parentAssignmentId: string | null;
   parentTitle: string | null;
 };
 
@@ -104,6 +120,7 @@ export type StudentAssignmentListItem = {
   returnedAt: Date | null;
   reviewedAt: Date | null;
   late: boolean;
+  parentAssignmentId: string | null;
   parentTitle: string | null;
 };
 
@@ -142,7 +159,7 @@ export type TeacherAssignmentDetail = {
   freeFiles: boolean;
   taskPdf: ResponseDocument | null;
   parent: { id: string; title: string } | null;
-  feedback: LinkedAssignment[];
+  feedbackDrafts: FeedbackBlock[];
   questions: { id: string; prompt: string }[];
   students: {
     id: string;
@@ -152,6 +169,7 @@ export type TeacherAssignmentDetail = {
     late: boolean;
     answers: { questionId: string; prompt: string; body: string }[];
     response: StoredResponse | null;
+    feedback: FeedbackBlock[];
   }[];
 };
 
@@ -167,7 +185,7 @@ export type StudentAssignmentDetail = {
   freeFiles: boolean;
   taskPdf: ResponseDocument | null;
   parent: { id: string; title: string } | null;
-  feedback: LinkedAssignment[];
+  feedback: FeedbackBlock[];
   questions: { id: string; prompt: string; answer: string }[];
   response: StoredResponse;
   hasDraft: boolean;

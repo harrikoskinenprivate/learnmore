@@ -32,10 +32,11 @@ import {
 import type {
   ArchivedAssignmentPage,
   ArchiveCursor,
+  AssignmentLinkItem,
   AssignmentMediaItem,
+  FeedbackBlock,
   FormState,
   ResponseDocument,
-  LinkedAssignment,
   MediaKind,
   ResponseKind,
   StoredResponse,
@@ -150,6 +151,7 @@ export async function listTeacherDrafts(): Promise<TeacherDraftListItem[]> {
       title: assignments.title,
       createdAt: assignments.createdAt,
       deadline: assignments.deadline,
+      parentAssignmentId: assignments.parentAssignmentId,
       parentTitle: parentAssignment.title,
     })
     .from(assignments)
@@ -172,6 +174,7 @@ export async function listTeacherWork(): Promise<TeacherWorkItem[]> {
       studentName: users.name,
       returnedAt: assignmentStudents.returnedAt,
       reviewedAt: assignmentStudents.reviewedAt,
+      parentAssignmentId: assignments.parentAssignmentId,
       parentTitle: parentAssignment.title,
     })
     .from(assignmentStudents)
@@ -206,6 +209,7 @@ export async function listTeacherAssignmentsForStudent(
       studentName: users.name,
       returnedAt: assignmentStudents.returnedAt,
       reviewedAt: assignmentStudents.reviewedAt,
+      parentAssignmentId: assignments.parentAssignmentId,
       parentTitle: parentAssignment.title,
     })
     .from(assignmentStudents)
@@ -241,6 +245,7 @@ export async function listStudentAssignments(): Promise<StudentAssignmentListIte
       deadline: assignments.deadline,
       returnedAt: assignmentStudents.returnedAt,
       reviewedAt: assignmentStudents.reviewedAt,
+      parentAssignmentId: assignments.parentAssignmentId,
       parentTitle: parentAssignment.title,
     })
     .from(assignmentStudents)
@@ -563,25 +568,27 @@ export async function getTeacherAssignment(id: string): Promise<TeacherAssignmen
 
   const responseByStudent = new Map(responses.map((row) => [row.studentId, row]));
 
-  const [media, context, taskPdf, responseFiles] = await Promise.all([
+  const [media, parent, taskPdf, responseFiles, forest] = await Promise.all([
     listAssignmentMedia(id),
-    loadParentAndFeedback(id, assignment.parentAssignmentId),
+    loadParent(assignment.parentAssignmentId),
     loadTaskPdf(assignment.taskPdfId),
     assignment.freeFiles ? listResponseFiles(id) : Promise.resolve(new Map<string, ResponseDocument[]>()),
+    loadFeedbackForest(id),
   ]);
 
   return {
     ...assignment,
     attachmentKind: asAttachment(assignment.attachmentKind),
     taskPdf,
-    parent: context.parent,
-    feedback: context.feedback,
+    parent,
+    feedbackDrafts: forest.drafts,
     links,
     media,
     questions,
     students: recipients.map((student) => ({
       ...student,
       late: isLate(assignment.deadline, student.returnedAt, now),
+      feedback: forest.blocksFor(student.id),
       answers:
         student.returnedAt && !assignment.responseKind
           ? questions.map((question) => ({
@@ -617,12 +624,7 @@ export async function getTeacherStudentWork(studentId: string, assignmentId: str
     notFound();
   }
 
-  const context = await loadParentAndFeedback(
-    assignment.id,
-    assignment.parent?.id ?? null,
-    studentId,
-  );
-  return { ...assignment, feedback: context.feedback, student };
+  return { ...assignment, feedback: student.feedback, student };
 }
 
 export async function getStudentAssignment(id: string): Promise<StudentAssignmentDetail> {
@@ -662,7 +664,8 @@ export async function getStudentAssignment(id: string): Promise<StudentAssignmen
     notFound();
   }
 
-  const [links, questions, saved, media, responseRows, taskPdf, responseFiles] = await Promise.all([
+  const [links, questions, saved, media, responseRows, taskPdf, responseFiles, parent, forest] =
+    await Promise.all([
     db
       .select({
         id: assignmentLinks.id,
@@ -712,9 +715,9 @@ export async function getStudentAssignment(id: string): Promise<StudentAssignmen
       .limit(1),
     loadTaskPdf(assignment.taskPdfId),
     assignment.freeFiles ? listResponseFiles(id) : Promise.resolve(new Map<string, ResponseDocument[]>()),
+    loadParent(assignment.parentAssignmentId),
+    loadFeedbackForest(id, user.id),
   ]);
-
-  const context = await loadParentAndFeedback(id, assignment.parentAssignmentId, user.id);
   const answerByQuestion = new Map(saved.map((row) => [row.questionId, row.body]));
   const files = assignment.freeFiles ? (responseFiles.get(user.id) ?? []) : [];
   const response: StoredResponse = {
@@ -743,8 +746,8 @@ export async function getStudentAssignment(id: string): Promise<StudentAssignmen
     attachmentKind: asAttachment(assignment.attachmentKind),
     freeFiles: assignment.freeFiles,
     taskPdf,
-    parent: context.parent,
-    feedback: context.feedback,
+    parent,
+    feedback: forest.blocksFor(user.id),
     questions: questions.map((question) => ({
       ...question,
       answer: answerByQuestion.get(question.id) ?? "",
@@ -1515,56 +1518,417 @@ export async function getFeedbackTarget(parentId: string): Promise<{
   return { ...parent, students };
 }
 
-async function loadParentAndFeedback(
-  assignmentId: string,
+async function loadParent(
   parentId: string | null,
-  studentId?: string,
-): Promise<{ parent: { id: string; title: string } | null; feedback: LinkedAssignment[] }> {
-  const parentRows = parentId
-    ? await db
-        .select({ id: assignments.id, title: assignments.title })
-        .from(assignments)
-        .where(eq(assignments.id, parentId))
-        .limit(1)
-    : [];
+): Promise<{ id: string; title: string } | null> {
+  if (!parentId) {
+    return null;
+  }
+  const rows = await db
+    .select({ id: assignments.id, title: assignments.title })
+    .from(assignments)
+    .where(eq(assignments.id, parentId))
+    .limit(1);
+  return rows[0] ?? null;
+}
 
-  const feedback = studentId
-    ? await db
+type FeedbackRow = {
+  id: string;
+  parentAssignmentId: string | null;
+  title: string;
+  instructions: string;
+  status: "draft" | "published";
+  archivedAt: Date | null;
+  deadline: Date | null;
+  createdAt: Date;
+  responseKind: ResponseKind | null;
+  attachmentKind: MediaKind | "file" | null;
+  freeFiles: boolean;
+  taskPdfId: string | null;
+};
+
+type FeedbackResponseRow = {
+  body: string;
+  mediaId: string | null;
+  kind: MediaKind | "file" | null;
+  mime: string | null;
+  status: "pending" | "ready" | null;
+  documentId: string | null;
+  documentName: string | null;
+  documentMime: string | null;
+  documentStatus: "pending" | "ready" | null;
+};
+
+type FeedbackNode = {
+  row: FeedbackRow;
+  links: AssignmentLinkItem[];
+  media: AssignmentMediaItem[];
+  taskPdf: ResponseDocument | null;
+  questions: { id: string; prompt: string }[];
+  recipients: Map<string, { returnedAt: Date | null; reviewedAt: Date | null }>;
+  responses: Map<string, FeedbackResponseRow>;
+  answers: Map<string, Map<string, string>>;
+  files: Map<string, ResponseDocument[]>;
+  children: FeedbackNode[];
+};
+
+async function loadFeedbackForest(
+  rootId: string,
+  studentId?: string,
+): Promise<{ drafts: FeedbackBlock[]; blocksFor: (id: string) => FeedbackBlock[] }> {
+  const now = new Date();
+  const nodes = await loadFeedbackNodes(rootId, studentId);
+  return {
+    drafts: studentId ? [] : feedbackDraftBlocks(nodes),
+    blocksFor: (id: string) =>
+      feedbackBlocksFor(nodes, id, studentId ? "student" : "teacher", now),
+  };
+}
+
+async function loadFeedbackNodes(rootId: string, studentId?: string): Promise<FeedbackNode[]> {
+  const rows: FeedbackRow[] = [];
+  const seen = new Set<string>([rootId]);
+  let parentIds = [rootId];
+  while (parentIds.length > 0) {
+    const batch = await db
+      .select({
+        id: assignments.id,
+        parentAssignmentId: assignments.parentAssignmentId,
+        title: assignments.title,
+        instructions: assignments.instructions,
+        status: assignments.status,
+        archivedAt: assignments.archivedAt,
+        deadline: assignments.deadline,
+        createdAt: assignments.createdAt,
+        responseKind: assignments.responseKind,
+        attachmentKind: assignments.attachmentKind,
+        freeFiles: assignments.freeFiles,
+        taskPdfId: assignments.taskPdfId,
+      })
+      .from(assignments)
+      .where(inArray(assignments.parentAssignmentId, parentIds))
+      .orderBy(asc(assignments.createdAt));
+    parentIds = [];
+    for (const row of batch) {
+      if (seen.has(row.id)) {
+        continue;
+      }
+      seen.add(row.id);
+      rows.push(row);
+      parentIds.push(row.id);
+    }
+  }
+  if (rows.length === 0) {
+    return [];
+  }
+
+  const ids = rows.map((row) => row.id);
+  const pdfIds = rows.flatMap((row) => (row.taskPdfId ? [row.taskPdfId] : []));
+  const recipientWhere = studentId
+    ? and(inArray(assignmentStudents.assignmentId, ids), eq(assignmentStudents.studentId, studentId))
+    : inArray(assignmentStudents.assignmentId, ids);
+  const responseWhere = studentId
+    ? and(
+        inArray(assignmentResponses.assignmentId, ids),
+        eq(assignmentResponses.studentId, studentId),
+      )
+    : inArray(assignmentResponses.assignmentId, ids);
+  const answerWhere = studentId
+    ? and(inArray(answers.assignmentId, ids), eq(answers.studentId, studentId))
+    : inArray(answers.assignmentId, ids);
+  const fileWhere = studentId
+    ? and(
+        inArray(assignmentMedia.assignmentId, ids),
+        eq(assignmentMedia.kind, "file"),
+        eq(assignmentMedia.status, "ready"),
+        eq(assignmentMedia.studentId, studentId),
+      )
+    : and(
+        inArray(assignmentMedia.assignmentId, ids),
+        eq(assignmentMedia.kind, "file"),
+        eq(assignmentMedia.status, "ready"),
+        isNotNull(assignmentMedia.studentId),
+      );
+
+  const [linkRows, mediaRows, questionRows, recipientRows, responseRows, answerRows, fileRows, pdfRows] =
+    await Promise.all([
+      db
         .select({
-          id: assignments.id,
-          title: assignments.title,
-          status: assignments.status,
-          archivedAt: assignments.archivedAt,
-          createdAt: assignments.createdAt,
+          assignmentId: assignmentLinks.assignmentId,
+          id: assignmentLinks.id,
+          title: assignmentLinks.title,
+          url: assignmentLinks.url,
         })
-        .from(assignments)
-        .innerJoin(
-          assignmentStudents,
-          and(
-            eq(assignmentStudents.assignmentId, assignments.id),
-            eq(assignmentStudents.studentId, studentId),
-          ),
-        )
+        .from(assignmentLinks)
+        .where(inArray(assignmentLinks.assignmentId, ids))
+        .orderBy(asc(assignmentLinks.sortOrder)),
+      db
+        .select({
+          assignmentId: assignmentMedia.assignmentId,
+          id: assignmentMedia.id,
+          kind: assignmentMedia.kind,
+          mime: assignmentMedia.mime,
+        })
+        .from(assignmentMedia)
         .where(
           and(
-            eq(assignments.parentAssignmentId, assignmentId),
-            eq(assignments.status, "published"),
+            inArray(assignmentMedia.assignmentId, ids),
+            eq(assignmentMedia.status, "ready"),
+            isNull(assignmentMedia.studentId),
           ),
         )
-        .orderBy(asc(assignments.createdAt))
-    : await db
+        .orderBy(asc(assignmentMedia.sortOrder)),
+      db
         .select({
-          id: assignments.id,
-          title: assignments.title,
-          status: assignments.status,
-          archivedAt: assignments.archivedAt,
-          createdAt: assignments.createdAt,
+          assignmentId: assignmentQuestions.assignmentId,
+          id: assignmentQuestions.id,
+          prompt: assignmentQuestions.prompt,
         })
-        .from(assignments)
-        .where(eq(assignments.parentAssignmentId, assignmentId))
-        .orderBy(asc(assignments.createdAt));
+        .from(assignmentQuestions)
+        .where(inArray(assignmentQuestions.assignmentId, ids))
+        .orderBy(asc(assignmentQuestions.sortOrder)),
+      db
+        .select({
+          assignmentId: assignmentStudents.assignmentId,
+          studentId: assignmentStudents.studentId,
+          returnedAt: assignmentStudents.returnedAt,
+          reviewedAt: assignmentStudents.reviewedAt,
+        })
+        .from(assignmentStudents)
+        .where(recipientWhere),
+      db
+        .select({
+          assignmentId: assignmentResponses.assignmentId,
+          studentId: assignmentResponses.studentId,
+          body: assignmentResponses.body,
+          mediaId: assignmentMedia.id,
+          kind: assignmentMedia.kind,
+          mime: assignmentMedia.mime,
+          status: assignmentMedia.status,
+          documentId: responseDocument.id,
+          documentName: responseDocument.fileName,
+          documentMime: responseDocument.mime,
+          documentStatus: responseDocument.status,
+        })
+        .from(assignmentResponses)
+        .leftJoin(assignmentMedia, eq(assignmentMedia.id, assignmentResponses.mediaId))
+        .leftJoin(responseDocument, eq(responseDocument.id, assignmentResponses.documentId))
+        .where(responseWhere),
+      db
+        .select({
+          assignmentId: answers.assignmentId,
+          studentId: answers.studentId,
+          questionId: answers.questionId,
+          body: answers.body,
+        })
+        .from(answers)
+        .where(answerWhere),
+      db
+        .select({
+          assignmentId: assignmentMedia.assignmentId,
+          studentId: assignmentMedia.studentId,
+          id: assignmentMedia.id,
+          name: assignmentMedia.fileName,
+          mime: assignmentMedia.mime,
+        })
+        .from(assignmentMedia)
+        .where(fileWhere)
+        .orderBy(asc(assignmentMedia.createdAt)),
+      pdfIds.length === 0
+        ? Promise.resolve([])
+        : db
+            .select({
+              id: assignmentMedia.id,
+              name: assignmentMedia.fileName,
+              mime: assignmentMedia.mime,
+              status: assignmentMedia.status,
+            })
+            .from(assignmentMedia)
+            .where(inArray(assignmentMedia.id, pdfIds)),
+    ]);
 
-  return { parent: parentRows[0] ?? null, feedback };
+  const links = groupBy(linkRows, (row) => row.assignmentId);
+  const media = new Map<string, AssignmentMediaItem[]>();
+  for (const row of mediaRows) {
+    if (!row.assignmentId || row.kind === "file") {
+      continue;
+    }
+    const list = media.get(row.assignmentId) ?? [];
+    list.push({ id: row.id, kind: row.kind, mime: row.mime });
+    media.set(row.assignmentId, list);
+  }
+  const questions = groupBy(questionRows, (row) => row.assignmentId);
+  const recipients = new Map<string, Map<string, { returnedAt: Date | null; reviewedAt: Date | null }>>();
+  for (const row of recipientRows) {
+    const list = recipients.get(row.assignmentId) ?? new Map();
+    list.set(row.studentId, { returnedAt: row.returnedAt, reviewedAt: row.reviewedAt });
+    recipients.set(row.assignmentId, list);
+  }
+  const responses = new Map<string, Map<string, FeedbackResponseRow>>();
+  for (const row of responseRows) {
+    const list = responses.get(row.assignmentId) ?? new Map();
+    list.set(row.studentId, row);
+    responses.set(row.assignmentId, list);
+  }
+  const answerMap = new Map<string, Map<string, Map<string, string>>>();
+  for (const row of answerRows) {
+    const byStudent = answerMap.get(row.assignmentId) ?? new Map();
+    const byQuestion = byStudent.get(row.studentId) ?? new Map();
+    byQuestion.set(row.questionId, row.body);
+    byStudent.set(row.studentId, byQuestion);
+    answerMap.set(row.assignmentId, byStudent);
+  }
+  const files = new Map<string, Map<string, ResponseDocument[]>>();
+  for (const row of fileRows) {
+    if (!row.assignmentId || !row.studentId) {
+      continue;
+    }
+    const byStudent = files.get(row.assignmentId) ?? new Map();
+    const list = byStudent.get(row.studentId) ?? [];
+    list.push({ id: row.id, name: row.name || "tiedosto", mime: row.mime });
+    byStudent.set(row.studentId, list);
+    files.set(row.assignmentId, byStudent);
+  }
+  const pdfs = new Map<string, ResponseDocument>();
+  for (const row of pdfRows) {
+    if (row.status !== "ready" || row.mime !== "application/pdf") {
+      continue;
+    }
+    pdfs.set(row.id, { id: row.id, name: row.name || "tehtava.pdf", mime: row.mime });
+  }
+
+  const byParent = new Map<string, FeedbackRow[]>();
+  for (const row of rows) {
+    if (!row.parentAssignmentId) {
+      continue;
+    }
+    const list = byParent.get(row.parentAssignmentId) ?? [];
+    list.push(row);
+    byParent.set(row.parentAssignmentId, list);
+  }
+
+  function walk(parentId: string): FeedbackNode[] {
+    return (byParent.get(parentId) ?? []).map((row) => ({
+      row,
+      links: (links.get(row.id) ?? []).map((item) => ({
+        id: item.id,
+        title: item.title,
+        url: item.url,
+      })),
+      media: media.get(row.id) ?? [],
+      taskPdf: row.taskPdfId ? (pdfs.get(row.taskPdfId) ?? null) : null,
+      questions: (questions.get(row.id) ?? []).map((item) => ({
+        id: item.id,
+        prompt: item.prompt,
+      })),
+      recipients: recipients.get(row.id) ?? new Map(),
+      responses: responses.get(row.id) ?? new Map(),
+      answers: answerMap.get(row.id) ?? new Map(),
+      files: files.get(row.id) ?? new Map(),
+      children: walk(row.id),
+    }));
+  }
+
+  return walk(rootId);
+}
+
+function groupBy<T>(rows: T[], key: (row: T) => string | null): Map<string, T[]> {
+  const grouped = new Map<string, T[]>();
+  for (const row of rows) {
+    const id = key(row);
+    if (!id) {
+      continue;
+    }
+    const list = grouped.get(id) ?? [];
+    list.push(row);
+    grouped.set(id, list);
+  }
+  return grouped;
+}
+
+function feedbackBlocksFor(
+  nodes: FeedbackNode[],
+  studentId: string,
+  audience: "teacher" | "student",
+  now: Date,
+): FeedbackBlock[] {
+  const result: FeedbackBlock[] = [];
+  for (const node of nodes) {
+    const children = feedbackBlocksFor(node.children, studentId, audience, now);
+    const recipient = node.recipients.get(studentId);
+    if (node.row.status !== "published" || !recipient) {
+      result.push(...children);
+      continue;
+    }
+    const showWork = audience === "student" || recipient.returnedAt !== null;
+    const responseRow = node.responses.get(studentId);
+    const answerByQuestion = node.answers.get(studentId) ?? new Map<string, string>();
+    result.push({
+      id: node.row.id,
+      title: node.row.title,
+      instructions: node.row.instructions,
+      status: node.row.status,
+      archivedAt: node.row.archivedAt,
+      deadline: node.row.deadline,
+      createdAt: node.row.createdAt,
+      links: node.links,
+      media: node.media,
+      responseKind: node.row.responseKind,
+      attachmentKind: asAttachment(node.row.attachmentKind),
+      freeFiles: node.row.freeFiles,
+      taskPdf: node.taskPdf,
+      questions: node.questions.map((question) => ({
+        ...question,
+        answer: showWork ? (answerByQuestion.get(question.id) ?? "") : "",
+      })),
+      returnedAt: recipient.returnedAt,
+      reviewedAt: recipient.reviewedAt,
+      late: isLate(node.row.deadline, recipient.returnedAt, now),
+      response: showWork
+        ? {
+            body: responseRow?.body ?? "",
+            media: node.row.responseKind ? readyMedia(responseRow) : null,
+            document: readyDocument(responseRow),
+            files: node.row.freeFiles ? (node.files.get(studentId) ?? []) : [],
+          }
+        : null,
+      children,
+    });
+  }
+  return result;
+}
+
+function feedbackDraftBlocks(nodes: FeedbackNode[]): FeedbackBlock[] {
+  const result: FeedbackBlock[] = [];
+  for (const node of nodes) {
+    const children = feedbackDraftBlocks(node.children);
+    if (node.row.status !== "draft") {
+      result.push(...children);
+      continue;
+    }
+    result.push({
+      id: node.row.id,
+      title: node.row.title,
+      instructions: node.row.instructions,
+      status: "draft",
+      archivedAt: null,
+      deadline: node.row.deadline,
+      createdAt: node.row.createdAt,
+      links: node.links,
+      media: node.media,
+      responseKind: node.row.responseKind,
+      attachmentKind: asAttachment(node.row.attachmentKind),
+      freeFiles: node.row.freeFiles,
+      taskPdf: node.taskPdf,
+      questions: node.questions.map((question) => ({ ...question, answer: "" })),
+      returnedAt: null,
+      reviewedAt: null,
+      late: false,
+      response: null,
+      children,
+    });
+  }
+  return result;
 }
 
 async function feedbackStudentError(

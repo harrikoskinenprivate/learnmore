@@ -10,9 +10,10 @@ import { LearningCardToggle } from "@/components/learning-card-toggle";
 import { StudentAssignmentTabs } from "@/components/student-assignment-tabs";
 import { StudentTaskList } from "@/components/student-task-list";
 import { TeacherStudentList } from "@/components/student-forms";
-import { studentTaskLabel, withFeedback } from "@/lib/assignment-labels";
+import { studentTaskLabel } from "@/lib/assignment-labels";
 import { listArchivedAssignments, listStudentAssignments, listTeacherWork } from "@/lib/assignments";
 import { formatDeadline } from "@/lib/deadline";
+import { nestTaskCards } from "@/lib/task-cards";
 import { requireUser } from "@/lib/auth";
 import { getOwnLearningCard } from "@/lib/learning-cards";
 import { listStudents } from "@/lib/students";
@@ -65,6 +66,27 @@ function StudentHome({
   archived: ArchivedAssignmentPage;
   card: LearningCard;
 }) {
+  const cards = nestTaskCards(
+    assignments.map((item) => ({
+      key: item.id,
+      parentKey: item.parentAssignmentId,
+      title: item.title,
+      parentTitle: item.parentTitle,
+      createdAt: item.createdAt,
+      deadline: item.deadline,
+      returnedAt: item.returnedAt,
+      source: item,
+    })),
+    (item) => ({
+      meta: `${studentTaskLabel(item.source)}${item.deadline ? ` · Määräaika ${formatDeadline(item.deadline)}` : ""}`,
+      href: `/tehtavat/${item.source.id}`,
+      late: false,
+      open: !item.source.returnedAt,
+    }),
+  );
+  const open = cards.filter((item) => item.open);
+  const done = cards.filter((item) => !item.open);
+
   return (
     <div className="grid gap-8">
       <AppHeader user={user} />
@@ -83,35 +105,11 @@ function StudentHome({
               <>
                 <section className="grid gap-4">
                   <h2 className="text-xl font-semibold">Kesken</h2>
-                  <AssignmentCards
-                    empty="Ei kesken olevia tehtäviä."
-                    items={assignments
-                      .filter((item) => !item.returnedAt)
-                      .map((item) => ({
-                        id: item.id,
-                        title: item.title,
-                        meta: withFeedback(
-                          item.parentTitle,
-                          `${studentTaskLabel(item)}${item.deadline ? ` · Määräaika ${formatDeadline(item.deadline)}` : ""}`,
-                        ),
-                      }))}
-                  />
+                  <AssignmentCards empty="Ei kesken olevia tehtäviä." items={open} />
                 </section>
                 <section className="grid gap-4">
                   <h2 className="text-xl font-semibold">Tehdyt</h2>
-                  <AssignmentCards
-                    empty="Ei palautettuja tehtäviä."
-                    items={assignments
-                      .filter((item) => item.returnedAt)
-                      .map((item) => ({
-                        id: item.id,
-                        title: item.title,
-                        meta: withFeedback(
-                          item.parentTitle,
-                          `${studentTaskLabel(item)}${item.deadline ? ` · Määräaika ${formatDeadline(item.deadline)}` : ""}`,
-                        ),
-                      }))}
-                  />
+                  <AssignmentCards empty="Ei palautettuja tehtäviä." items={done} />
                 </section>
               </>
             ),

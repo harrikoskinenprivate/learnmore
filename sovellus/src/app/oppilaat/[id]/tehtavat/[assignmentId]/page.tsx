@@ -2,9 +2,10 @@ import { Suspense } from "react";
 import Link from "next/link";
 
 import { AppHeader } from "@/components/app-header";
+import { FeedbackThread } from "@/components/feedback-thread";
 import { ResponseDocumentLink, ResponseView } from "@/components/response-view";
 import { ReviewReturnForm } from "@/components/review-return-form";
-import { assignmentStateLabel, teacherWorkLabel } from "@/lib/assignment-labels";
+import { teacherWorkLabel } from "@/lib/assignment-labels";
 import { getTeacherStudentWork } from "@/lib/assignments";
 import { requireTeacher } from "@/lib/auth";
 import { formatDeadline } from "@/lib/deadline";
@@ -118,25 +119,8 @@ async function Work({
               </Link>
             </div>
           ) : null}
+          <FeedbackThread items={work.feedback} viewer="teacher" studentId={student.id} />
         </section>
-        {work.feedback.length > 0 ? (
-          <section className="grid gap-3">
-            <h2 className="text-xl font-semibold">Palautteet</h2>
-            <ul className="grid gap-2">
-              {work.feedback.map((item) => (
-                <li key={item.id}>
-                  <Link
-                    href={`/oppilaat/${id}/tehtavat/${item.id}`}
-                    className="text-pine underline"
-                  >
-                    {item.title}
-                  </Link>
-                  <span className="text-sm text-muted"> · {assignmentStateLabel(item)}</span>
-                </li>
-              ))}
-            </ul>
-          </section>
-        ) : null}
         <p>
           <Link href={`/tehtavat/${work.id}`} className="text-sm text-pine">
             Tehtävän sivu
