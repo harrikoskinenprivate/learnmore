@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  bigint,
   boolean,
   index,
   type AnyPgColumn,
@@ -147,7 +148,7 @@ export const assignmentMedia = pgTable(
     objectKey: text("object_key").notNull().unique(),
     mime: text("mime").notNull(),
     fileName: text("file_name"),
-    byteSize: integer("byte_size").notNull(),
+    byteSize: bigint("byte_size", { mode: "number" }).notNull(),
     sortOrder: integer("sort_order").notNull().default(0),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },

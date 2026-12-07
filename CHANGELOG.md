@@ -1,5 +1,9 @@
 # Muutosloki
 
+## 27.11.2026
+
+Videon ja äänitteen enimmäiskesto on 10 minuuttia. Kuvauksen aikana näkyvät kulunut aika ja raja. Kokoraja on 10 Gt. Muu liite pysyy 25 megatavussa. `assignment_media.byte_size` on bigint, koska 10 Gt ei mahdu integer-kenttään. Yli 5 Gt:n lähetys tuotannossa käyttää jatkuvaa latausta. Se vaatii bucketin CORS-päivityksen komennolla `./scripts/deploy-infra.sh bucket`.
+
 ## 26.11.2026
 
 Oppilaan video kuvataan selaimessa. Kuvaus näyttää kameran kuvan, laskee tavut ja pysähtyy, kun koko lähestyy 200 megatavua tai kolme minuuttia tulee täyteen. Siihen asti kuvattu video säilyy ja tallentuu. Valittu videotiedosto tarkistetaan ennen lähetystä. Jos se on liian suuri tai lähetys epäonnistuu, sen voi tallentaa puhelimeen. Videon kokoraja on 200 Mt. Uuden tehtävän videotiedosto käyttää saman rajan. Muu liite pysyy 25 megatavussa. Ohjevideon raja on myös 200 Mt.

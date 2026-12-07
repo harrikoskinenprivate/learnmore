@@ -3,7 +3,14 @@
 import { useRef, useState, type ReactNode } from "react";
 
 import { KeptVideo } from "@/components/video-recorder";
-import { MAX_VIDEO_BYTES, MAX_VIDEO_SECONDS, oversizedVideoMessage } from "@/lib/media-limits";
+import { sendUpload } from "@/lib/browser-upload";
+import {
+  MAX_VIDEO_BYTES,
+  MAX_VIDEO_SECONDS,
+  formatByteLimit,
+  formatMinutes,
+  oversizedVideoMessage,
+} from "@/lib/media-limits";
 
 type Uploaded = { id: string; name: string };
 
@@ -54,7 +61,8 @@ export function AssignmentMaterialFields({
       <fieldset className="grid gap-3">
         <legend className="text-sm font-medium">Introvideo</legend>
         <p className="text-sm text-muted">
-          Valinnainen. Yksi video, mp4 tai webm, enintään 3 minuuttia ja 200 Mt. Puhelimessa avautuu
+          Valinnainen. Yksi video, mp4 tai webm, enintään {formatMinutes(MAX_VIDEO_SECONDS)} ja{" "}
+          {formatByteLimit(MAX_VIDEO_BYTES)}. Puhelimessa avautuu
           sama valinta kuin liitettä lisättäessä. Jos video on liian suuri, sen voi tallentaa
           puhelimeen.
         </p>
@@ -192,20 +200,16 @@ async function uploadTeacherFile(kind: "video" | "pdf", file: File): Promise<str
     id?: string;
     uploadUrl?: string;
     headers?: Record<string, string>;
+    resumable?: boolean;
   };
   if (!response.ok || !created.id || !created.uploadUrl) {
     throw new Error(created.error ?? "Lähetys epäonnistui.");
   }
 
-  const sent = await fetch(created.uploadUrl, {
-    method: "PUT",
-    headers: created.headers,
-    body: file,
-  });
-  if (!sent.ok) {
-    const failed = (await sent.json().catch(() => ({}))) as { error?: string };
-    throw new Error(failed.error ?? "Lähetys epäonnistui.");
-  }
+  await sendUpload(
+    { uploadUrl: created.uploadUrl, headers: created.headers, resumable: created.resumable },
+    file,
+  );
 
   const confirmed = await fetch(`/api/media/uploads/${created.id}/confirm`, { method: "POST" });
   if (!confirmed.ok) {
@@ -242,7 +246,7 @@ function assertDuration(file: File): Promise<void> {
       settled = true;
       URL.revokeObjectURL(url);
       if (!Number.isFinite(duration) || duration <= 0 || duration > MAX_VIDEO_SECONDS) {
-        reject(new Error("Ohjevideo saa olla enintään 3 minuuttia."));
+        reject(new Error(`Ohjevideo saa olla enintään ${formatMinutes(MAX_VIDEO_SECONDS)}.`));
         return;
       }
       resolve();

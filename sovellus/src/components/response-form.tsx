@@ -3,14 +3,23 @@
 import { useActionState, useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
 
 import { autosaveTextResponse, saveAssignmentDraft } from "@/app/actions/assignments";
+import { sendUpload } from "@/lib/browser-upload";
 import { ResponseFileView, ResponseMedia } from "@/components/response-view";
 import { KeptVideo, VideoRecorder } from "@/components/video-recorder";
 import {
+  MAX_AUDIO_BYTES,
+  MAX_AUDIO_SECONDS,
   MAX_FILE_BYTES,
   MAX_VIDEO_BYTES,
   MAX_VIDEO_SECONDS,
+  audioMimeOf,
+  formatByteLimit,
+  formatBytes,
+  formatClock,
+  formatMinutes,
   oversizedVideoMessage,
   videoMimeOf,
+  withAudioMime,
   withVideoMime,
 } from "@/lib/media-limits";
 import type {
@@ -322,6 +331,13 @@ function MediaControls({
       setStatus("");
       return;
     }
+    if (kind === "audio" && file.size > MAX_AUDIO_BYTES) {
+      setError(
+        `Äänite on liian suuri (${formatBytes(file.size)}). Raja on ${formatByteLimit(MAX_AUDIO_BYTES)}.`,
+      );
+      setStatus("");
+      return;
+    }
     setBusy(true);
     setError("");
     setStatus("Lähetetään…");
@@ -352,7 +368,7 @@ function MediaControls({
       setKept(null);
       setStatus(
         stoppedForSize
-          ? "Kuvaus pysäytettiin, koska video lähestyi 200 megatavun rajaa. Tähän asti kuvattu video on tallennettu."
+          ? `Kuvaus pysäytettiin, koska video lähestyi rajaa ${formatByteLimit(MAX_VIDEO_BYTES)}. Tähän asti kuvattu video on tallennettu.`
           : "Tiedosto tallennettu.",
       );
     } catch (caught) {
@@ -483,9 +499,10 @@ export function DocumentControls({
   }, [busy, recording]);
 
   async function send(file: File, stoppedForSize = false) {
-    const prepared = withVideoMime(file);
+    const prepared = withAudioMime(withVideoMime(file));
     const video = videoMimeOf(prepared) !== "";
-    const limit = video ? MAX_VIDEO_BYTES : MAX_FILE_BYTES;
+    const audio = !video && audioMimeOf(prepared) !== "";
+    const limit = video ? MAX_VIDEO_BYTES : audio ? MAX_AUDIO_BYTES : MAX_FILE_BYTES;
     if (prepared.size > limit) {
       setStatus("");
       if (video) {
@@ -493,7 +510,11 @@ export function DocumentControls({
         setError(oversizedVideoMessage(prepared));
       } else {
         setKept(null);
-        setError("Tiedosto on liian suuri.");
+        setError(
+          audio
+            ? `Äänite on liian suuri (${formatBytes(prepared.size)}). Raja on ${formatByteLimit(MAX_AUDIO_BYTES)}.`
+            : "Tiedosto on liian suuri.",
+        );
       }
       return;
     }
@@ -515,7 +536,7 @@ export function DocumentControls({
       setKept(null);
       setStatus(
         stoppedForSize
-          ? "Kuvaus pysäytettiin, koska video lähestyi 200 megatavun rajaa. Tähän asti kuvattu video on tallennettu."
+          ? `Kuvaus pysäytettiin, koska video lähestyi rajaa ${formatByteLimit(MAX_VIDEO_BYTES)}. Tähän asti kuvattu video on tallennettu.`
           : "Tiedosto tallennettu.",
       );
     } catch (caught) {
@@ -533,8 +554,8 @@ export function DocumentControls({
     <div className="grid gap-2">
       <p className="text-sm text-muted">
         {multiple
-          ? "Voit lisätä niin monta tiedostoa kuin haluat. Video enintään 200 Mt, muu tiedosto enintään 25 Mt. Kuvaa video käyttää selaimen kameraa ja pysäyttää kuvauksen, ennen kuin koko ylittää rajan."
-          : "Voit myös lisätä vastauksen tiedostona laitteelta, esimerkiksi Word-asiakirjana. Video enintään 200 Mt, muu tiedosto enintään 25 Mt. Uusi tiedosto korvaa edellisen."}
+          ? `Voit lisätä niin monta tiedostoa kuin haluat. Video ja äänite enintään ${formatMinutes(MAX_VIDEO_SECONDS)} ja ${formatByteLimit(MAX_VIDEO_BYTES)}. Muu tiedosto enintään ${formatByteLimit(MAX_FILE_BYTES)}. Kuvaa video näyttää jäljellä olevan ajan.`
+          : `Voit myös lisätä vastauksen tiedostona laitteelta, esimerkiksi Word-asiakirjana. Video ja äänite enintään ${formatMinutes(MAX_VIDEO_SECONDS)} ja ${formatByteLimit(MAX_VIDEO_BYTES)}. Muu tiedosto enintään ${formatByteLimit(MAX_FILE_BYTES)}. Uusi tiedosto korvaa edellisen.`}
       </p>
       {multiple
         ? files.map((file) => <ResponseFileView key={file.id} file={file} />)
@@ -594,9 +615,9 @@ function mediaHint(kind: "image" | "video" | "audio"): string {
     return "Yksi kuva, jpeg, png tai webp, enintään 8 Mt. Uusi kuva korvaa edellisen.";
   }
   if (kind === "video") {
-    return "Yksi video, mp4 tai webm, enintään 3 minuuttia ja 200 Mt. Kuvaa video käyttää selaimen kameraa ja pysäyttää kuvauksen, ennen kuin koko ylittää rajan. Valitse tiedosto käyttää jo tallennettua videota. Jos video on liian suuri, sen voi tallentaa puhelimeen. Uusi video korvaa edellisen.";
+    return `Yksi video, mp4 tai webm, enintään ${formatMinutes(MAX_VIDEO_SECONDS)} ja ${formatByteLimit(MAX_VIDEO_BYTES)}. Kuvaa video käyttää selaimen kameraa ja näyttää kuluneen ajan. Kuvaus pysähtyy aikarajaan tai kun koko lähestyy rajaa. Valitse tiedosto käyttää jo tallennettua videota. Jos video on liian suuri, sen voi tallentaa puhelimeen. Uusi video korvaa edellisen.`;
   }
-  return "Yksi äänite, webm, mp4, mpeg, aac tai wav, enintään 3 minuuttia ja 25 Mt. Äänitä pyytää puhelimelta mikrofonin. Valitse tiedosto käyttää jo tallennettua äänitettä. Uusi äänite korvaa edellisen.";
+  return `Yksi äänite, webm, mp4, mpeg, aac tai wav, enintään ${formatMinutes(MAX_AUDIO_SECONDS)} ja ${formatByteLimit(MAX_AUDIO_BYTES)}. Äänitä pyytää puhelimelta mikrofonin ja näyttää kuluneen ajan. Valitse tiedosto käyttää jo tallennettua äänitettä. Uusi äänite korvaa edellisen.`;
 }
 
 function AudioControls({
@@ -609,6 +630,7 @@ function AudioControls({
   onFile: (file: File, source: "record" | "file") => void;
 }) {
   const [recording, setRecording] = useState(false);
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [preparing, setPreparing] = useState(false);
   const [error, setError] = useState("");
   const recorderRef = useRef<MediaRecorder | null>(null);
@@ -616,6 +638,18 @@ function AudioControls({
   const stopTimerRef = useRef<number | null>(null);
   const preparingRef = useRef(false);
   const aliveRef = useRef(true);
+
+  useEffect(() => {
+    if (!recording) {
+      return;
+    }
+    const started = Date.now();
+    setElapsedSeconds(0);
+    const timer = window.setInterval(() => {
+      setElapsedSeconds(Math.floor((Date.now() - started) / 1000));
+    }, 500);
+    return () => window.clearInterval(timer);
+  }, [recording]);
 
   useEffect(() => {
     aliveRef.current = true;
@@ -702,7 +736,7 @@ function AudioControls({
         if (recorder.state === "recording") {
           recorder.stop();
         }
-      }, MAX_VIDEO_SECONDS * 1000);
+      }, MAX_AUDIO_SECONDS * 1000);
     } catch {
       stopStream();
       recorderRef.current = null;
@@ -759,7 +793,10 @@ function AudioControls({
         </label>
       </div>
       {recording ? (
-        <p className="text-sm text-muted">Äänitetään. Tallennus päättyy 3 minuutissa.</p>
+        <p className="text-sm text-muted">
+          Äänitetään. {formatClock(elapsedSeconds)} / {formatClock(MAX_AUDIO_SECONDS)}. Tallennus
+          päättyy {formatMinutes(MAX_AUDIO_SECONDS)}.
+        </p>
       ) : null}
       {error ? (
         <p role="alert" className="text-sm text-danger">
@@ -844,20 +881,16 @@ async function uploadResponse(
     id?: string;
     uploadUrl?: string;
     headers?: Record<string, string>;
+    resumable?: boolean;
   };
   if (!response.ok || !created.id || !created.uploadUrl) {
     throw new Error(created.error ?? "Lähetys epäonnistui.");
   }
 
-  const sent = await fetch(created.uploadUrl, {
-    method: "PUT",
-    headers: created.headers,
-    body: file,
-  });
-  if (!sent.ok) {
-    const failed = (await sent.json().catch(() => ({}))) as { error?: string };
-    throw new Error(failed.error ?? "Lähetys epäonnistui.");
-  }
+  await sendUpload(
+    { uploadUrl: created.uploadUrl, headers: created.headers, resumable: created.resumable },
+    file,
+  );
 
   const confirmed = await fetch(`/api/media/uploads/${created.id}/confirm`, { method: "POST" });
   if (!confirmed.ok) {
@@ -870,8 +903,8 @@ async function uploadResponse(
 function assertMediaDuration(file: File, kind: "video" | "audio"): Promise<void> {
   const tooLong =
     kind === "audio"
-      ? "Äänite saa olla enintään 3 minuuttia."
-      : "Video saa olla enintään 3 minuuttia.";
+      ? `Äänite saa olla enintään ${formatMinutes(MAX_AUDIO_SECONDS)}.`
+      : `Video saa olla enintään ${formatMinutes(MAX_VIDEO_SECONDS)}.`;
   const unreadable =
     kind === "audio" ? "Äänitteen kestoa ei voitu lukea." : "Videon kestoa ei voitu lukea.";
   return new Promise((resolve, reject) => {
@@ -884,7 +917,8 @@ function assertMediaDuration(file: File, kind: "video" | "audio"): Promise<void>
       }
       settled = true;
       URL.revokeObjectURL(url);
-      if (!Number.isFinite(duration) || duration <= 0 || duration > MAX_VIDEO_SECONDS) {
+      const limit = kind === "audio" ? MAX_AUDIO_SECONDS : MAX_VIDEO_SECONDS;
+      if (!Number.isFinite(duration) || duration <= 0 || duration > limit) {
         reject(new Error(tooLong));
         return;
       }

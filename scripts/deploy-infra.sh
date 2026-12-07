@@ -288,7 +288,7 @@ print(json.dumps(seen, separators=(",", ":")))'
   local cors_file
   cors_file="$(mktemp)"
   cat >"${cors_file}" <<EOF
-[{"origin": ${origins}, "method": ["GET", "PUT", "HEAD", "OPTIONS"], "responseHeader": ["Content-Type", "Content-Length", "Content-Range", "x-goog-resumable"], "maxAgeSeconds": 3600}]
+[{"origin": ${origins}, "method": ["GET", "PUT", "POST", "HEAD", "OPTIONS"], "responseHeader": ["Content-Type", "Content-Length", "Content-Range", "Location", "x-goog-resumable"], "maxAgeSeconds": 3600}]
 EOF
   gcloud storage buckets update "gs://${GCS_BUCKET}" \
     --project="${PROJECT_ID}" \

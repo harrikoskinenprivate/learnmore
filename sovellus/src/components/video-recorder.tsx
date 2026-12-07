@@ -3,11 +3,15 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import {
+  MAX_VIDEO_BYTES,
   MAX_VIDEO_SECONDS,
   VIDEO_AUDIO_BITRATE,
   VIDEO_BITRATE,
   VIDEO_RECORD_STOP_BYTES,
-  formatMegabytes,
+  formatByteLimit,
+  formatBytes,
+  formatClock,
+  formatMinutes,
 } from "@/lib/media-limits";
 
 const VIDEO_MIME_CANDIDATES = [
@@ -29,6 +33,7 @@ export function VideoRecorder({
   children?: ReactNode;
 }) {
   const [recording, setRecording] = useState(false);
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [preparing, setPreparing] = useState(false);
   const [recordedBytes, setRecordedBytes] = useState(0);
   const [error, setError] = useState("");
@@ -47,7 +52,13 @@ export function VideoRecorder({
     if (!recording) {
       return;
     }
+    const started = Date.now();
+    setElapsedSeconds(0);
+    const timer = window.setInterval(() => {
+      setElapsedSeconds(Math.floor((Date.now() - started) / 1000));
+    }, 500);
     void previewRef.current?.play().catch(() => undefined);
+    return () => window.clearInterval(timer);
   }, [recording]);
 
   useEffect(() => {
@@ -210,8 +221,9 @@ export function VideoRecorder({
       </div>
       {recording ? (
         <p className="text-sm text-muted">
-          Kuvataan. {formatMegabytes(recordedBytes)} / 200 Mt. Tallennus päättyy 3 minuutissa tai kun
-          video lähestyy rajaa.
+          Kuvataan. {formatClock(elapsedSeconds)} / {formatClock(MAX_VIDEO_SECONDS)}.{" "}
+          {formatBytes(recordedBytes)} / {formatByteLimit(MAX_VIDEO_BYTES)}. Tallennus päättyy{" "}
+          {formatMinutes(MAX_VIDEO_SECONDS)} tai kun video lähestyy kokorajaa.
         </p>
       ) : null}
       {error ? (

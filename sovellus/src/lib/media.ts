@@ -25,6 +25,7 @@ import {
   MAX_FILE_BYTES,
   MAX_IMAGE_BYTES,
   MAX_VIDEO_BYTES,
+  isAudioMime,
   isVideoMime,
 } from "@/lib/media-limits";
 import { bufferHasHevc, fileHasHevc, transcodeToAvc } from "@/lib/video-compat";
@@ -73,7 +74,13 @@ function maxBytes(kind: StoredKind, mime = ""): number {
     return MAX_AUDIO_BYTES;
   }
   if (kind === "file") {
-    return isVideoMime(mime) ? MAX_VIDEO_BYTES : MAX_FILE_BYTES;
+    if (isVideoMime(mime)) {
+      return MAX_VIDEO_BYTES;
+    }
+    if (isAudioMime(mime)) {
+      return MAX_AUDIO_BYTES;
+    }
+    return MAX_FILE_BYTES;
   }
   return MAX_VIDEO_BYTES;
 }
@@ -167,8 +174,9 @@ export async function createUpload(input: {
 }): Promise<{
   id: string;
   uploadUrl: string;
-  method: "PUT";
+  method: "PUT" | "POST";
   headers: Record<string, string>;
+  resumable: boolean;
 }> {
   if (input.kind === "pdf") {
     return createTaskPdfUpload(input);
@@ -196,7 +204,7 @@ export async function createUpload(input: {
     sortOrder: 0,
   });
 
-  return uploadTarget(id, objectKey, kind.mime);
+  return uploadTarget(id, objectKey, kind.mime, input.byteSize);
 }
 
 async function createTaskPdfUpload(input: {
@@ -206,8 +214,9 @@ async function createTaskPdfUpload(input: {
 }): Promise<{
   id: string;
   uploadUrl: string;
-  method: "PUT";
+  method: "PUT" | "POST";
   headers: Record<string, string>;
+  resumable: boolean;
 }> {
   const teacher = await requireTeacherUser();
   const mime = input.mime.trim().toLowerCase();
@@ -230,7 +239,7 @@ async function createTaskPdfUpload(input: {
     byteSize: input.byteSize,
     sortOrder: 0,
   });
-  return uploadTarget(id, objectKey, mime);
+  return uploadTarget(id, objectKey, mime, input.byteSize);
 }
 
 function checkedKind(
@@ -281,8 +290,9 @@ async function createResponseUpload(input: {
 }): Promise<{
   id: string;
   uploadUrl: string;
-  method: "PUT";
+  method: "PUT" | "POST";
   headers: Record<string, string>;
+  resumable: boolean;
 }> {
   const user = await requireSignedIn();
   if (user.role !== "student") {
@@ -346,18 +356,22 @@ async function createResponseUpload(input: {
     byteSize: input.byteSize,
     sortOrder: 0,
   });
-  return uploadTarget(id, objectKey, kind.mime);
+  return uploadTarget(id, objectKey, kind.mime, input.byteSize);
 }
+
+const GCS_SINGLE_PUT_BYTES = 5 * 1024 * 1024 * 1024;
 
 async function uploadTarget(
   id: string,
   objectKey: string,
   mime: string,
+  byteSize: number,
 ): Promise<{
   id: string;
   uploadUrl: string;
-  method: "PUT";
+  method: "PUT" | "POST";
   headers: Record<string, string>;
+  resumable: boolean;
 }> {
   const headers = { "content-type": mime };
   if (storeKind() === "local") {
@@ -366,17 +380,25 @@ async function uploadTarget(
       uploadUrl: `/api/media/uploads/${id}`,
       method: "PUT",
       headers,
+      resumable: false,
     };
   }
 
+  const resumable = byteSize > GCS_SINGLE_PUT_BYTES;
   const file = await gcsFile(objectKey);
   const [uploadUrl] = await file.getSignedUrl({
     version: "v4",
-    action: "write",
-    expires: Date.now() + 15 * 60 * 1000,
+    action: resumable ? "resumable" : "write",
+    expires: Date.now() + 60 * 60 * 1000,
     contentType: mime,
   });
-  return { id, uploadUrl, method: "PUT", headers };
+  return {
+    id,
+    uploadUrl,
+    method: resumable ? "POST" : "PUT",
+    headers,
+    resumable,
+  };
 }
 
 export async function saveLocalUpload(id: string, request: Request): Promise<void> {

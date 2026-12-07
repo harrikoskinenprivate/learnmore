@@ -4,6 +4,7 @@ import { useState } from "react";
 
 import { saveDraftInstructionVideo } from "@/app/actions/assignments";
 import { InstructionVideoControls } from "@/components/media-fields";
+import { sendUpload } from "@/lib/browser-upload";
 import type { AssignmentMediaItem } from "@/lib/types";
 
 export function DraftVideoForm({
@@ -102,19 +103,15 @@ async function uploadVideo(file: File): Promise<string> {
     id?: string;
     uploadUrl?: string;
     headers?: Record<string, string>;
+    resumable?: boolean;
   };
   if (!response.ok || !created.id || !created.uploadUrl) {
     throw new Error(created.error ?? "Lähetys epäonnistui.");
   }
-  const sent = await fetch(created.uploadUrl, {
-    method: "PUT",
-    headers: created.headers,
-    body: file,
-  });
-  if (!sent.ok) {
-    const failed = (await sent.json().catch(() => ({}))) as { error?: string };
-    throw new Error(failed.error ?? "Lähetys epäonnistui.");
-  }
+  await sendUpload(
+    { uploadUrl: created.uploadUrl, headers: created.headers, resumable: created.resumable },
+    file,
+  );
   const confirmed = await fetch(`/api/media/uploads/${created.id}/confirm`, { method: "POST" });
   if (!confirmed.ok) {
     const failed = (await confirmed.json().catch(() => ({}))) as { error?: string };
